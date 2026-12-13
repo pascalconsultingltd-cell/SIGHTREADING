@@ -15,6 +15,7 @@
   <style>
     *{box-sizing:border-box}
     [hidden]{display:none!important}
+    #sheetsFrame.full{position:fixed;inset:0;z-index:50;height:100dvh!important;border-radius:0!important}
     :root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#173b32;background:#f3f5ef;font-synthesis:none}
     body{margin:0;min-height:100vh;min-height:100dvh}
     main{width:min(100%,520px);margin:0 auto;padding:18px 16px calc(14px + env(safe-area-inset-bottom))}
@@ -106,7 +107,7 @@
       <button class="octaveChoice" type="button" data-tab="tips" aria-pressed="false">TIPS</button>
       <button class="octaveChoice" type="button" data-tab="videos" aria-pressed="false">VIDEOS</button>
       <button class="octaveChoice" type="button" data-tab="tune" aria-pressed="false">TUNER</button>
-      <button class="octaveChoice" type="button" data-tab="sheets" aria-pressed="false">TABS</button>
+      <button class="octaveChoice" type="button" data-tab="sheets" aria-pressed="false">PART</button>
       <button class="octaveChoice" type="button" data-tab="jammer" aria-pressed="false">JAMMER</button>
     </div>
     <div id="gameTab">
@@ -211,8 +212,8 @@
       <footer id="tuneFooter"></footer>
     </div>
     <div id="sheetsTab" hidden>
-      <section class="settings"><div class="settingLine"><span class="settingTitle" id="sheetsInfo">GUITAR TABS</span><label class="soundToggle" style="text-align:center">LOAD FILE<input id="sheetsFile" type="file" accept="text/html" hidden></label></div><div class="settingLine" style="margin-top:10px"><input class="tuneInput" id="sheetsPass" type="password" autocomplete="off" placeholder="Password" aria-label="Tabs password" style="flex:1;min-width:0;width:auto;text-align:left"><button class="soundToggle" id="sheetsUnlock" type="button">DOWNLOAD</button></div></section>
-      <iframe id="sheetsFrame" sandbox="allow-scripts" title="Guitar tabs" style="width:100%;height:calc(100dvh - 250px);border:0;border-radius:18px;background:#fff" hidden></iframe>
+      <section class="settings"><div class="settingLine"><span class="settingTitle" id="sheetsInfo">GUITAR PARTS</span><label class="soundToggle" style="text-align:center">LOAD FILE<input id="sheetsFile" type="file" accept="text/html" hidden></label></div><div class="settingLine" style="margin-top:10px"><input class="tuneInput" id="sheetsPass" type="password" autocomplete="off" placeholder="Password" aria-label="Tabs password" style="flex:1;min-width:0;width:auto;text-align:left"><button class="soundToggle" id="sheetsUnlock" type="button">DOWNLOAD</button></div></section>
+      <iframe id="sheetsFrame" sandbox="allow-scripts" title="Guitar parts" style="width:100%;height:calc(100dvh - 250px);border:0;border-radius:18px;background:#fff" hidden></iframe>
     </div>
   </main>
   <script>
@@ -665,14 +666,15 @@
     async function sheetsStore(mode,run){const request=run((await sheetsDb).transaction("file",mode).objectStore("file"));return new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
     let sheetsUrl=null;
     async function showSheets(){
-      if(sheetsUrl)return;
-      const file=await sheetsStore("readonly",store=>store.get("tabs")).catch(()=>null),frame=document.querySelector("#sheetsFrame");
-      document.querySelector("#sheetsInfo").textContent=file?"GUITAR TABS":"NO TABS HERE YET";
+      const frame=document.querySelector("#sheetsFrame");
+      if(sheetsUrl){frame.hidden=false;hissStart();return;}
+      const file=await sheetsStore("readonly",store=>store.get("tabs")).catch(()=>null);
+      document.querySelector("#sheetsInfo").textContent=file?"GUITAR PARTS":"NO PARTS HERE YET";
       if(!file)return;
-      sheetsUrl=URL.createObjectURL(file);frame.src=sheetsUrl;frame.hidden=false;
+      sheetsUrl=URL.createObjectURL(file);frame.src=sheetsUrl;frame.hidden=false;hissStart();
       // say so when the copy online is newer than the one downloaded here
       const stamp=await sheetsStore("readonly",store=>store.get("stamp")).catch(()=>null);
-      if(stamp)fetch("tabs.enc",{method:"HEAD",cache:"no-cache"}).then(response=>{if(response.ok&&sheetsStamp(response)!==stamp)document.querySelector("#sheetsInfo").textContent="NEW TABS ONLINE: PASSWORD, THEN DOWNLOAD";}).catch(()=>{});
+      if(stamp)fetch("tabs.enc",{method:"HEAD",cache:"no-cache"}).then(response=>{if(response.ok&&sheetsStamp(response)!==stamp)document.querySelector("#sheetsInfo").textContent="NEW PARTS ONLINE: PASSWORD, THEN DOWNLOAD";}).catch(()=>{});
     }
     // Online copy: tabs.enc is the same file, gzipped then locked with the household password (made by guitar_part/encrypt.js:
     // PBKDF2-SHA256 600000 rounds, AES-256-GCM; layout "GT1", salt 16, iv 12, data). The password opens the download once and is not kept.
@@ -682,7 +684,7 @@
       if(!input.value)return;
       info.textContent="DOWNLOADING…";
       let response;
-      try{response=await fetch("tabs.enc",{cache:"no-cache"});if(!response.ok)throw 0;}catch{info.textContent="NO TABS ONLINE, OR NO CONNECTION";return;}
+      try{response=await fetch("tabs.enc",{cache:"no-cache"});if(!response.ok)throw 0;}catch{info.textContent="NO PARTS ONLINE, OR NO CONNECTION";return;}
       try{
         const data=new Uint8Array(await response.arrayBuffer());
         const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(input.value),"PBKDF2",false,["deriveKey"]);
@@ -692,13 +694,44 @@
         const copy=new Blob([html],{type:"text/html"});
         await sheetsStore("readwrite",store=>store.put(copy,"tabs"));await sheetsStore("readwrite",store=>store.put(sheetsStamp(response),"stamp"));
       }catch{info.textContent="WRONG PASSWORD";return;}
-      input.value="";if(sheetsUrl)URL.revokeObjectURL(sheetsUrl);sheetsUrl=null;showSheets();
+      input.value="";if(sheetsUrl)URL.revokeObjectURL(sheetsUrl);sheetsUrl=null;document.querySelector("#sheetsFrame").classList.remove("full");showSheets();
     }
     document.querySelector("#sheetsUnlock").addEventListener("click",unlockSheets);
     document.querySelector("#sheetsFile").addEventListener("change",async event=>{
       const file=event.target.files[0];if(!file)return;
       const copy=new Blob([await file.arrayBuffer()],{type:"text/html"});await sheetsStore("readwrite",store=>store.put(copy,"tabs"));await sheetsStore("readwrite",store=>store.delete("stamp"));
-      if(sheetsUrl)URL.revokeObjectURL(sheetsUrl);sheetsUrl=null;showSheets();
+      if(sheetsUrl)URL.revokeObjectURL(sheetsUrl);sheetsUrl=null;document.querySelector("#sheetsFrame").classList.remove("full");showSheets();
+    });
+    // The part fills the screen and is read hands-free: a hissed "tsss" turns to the next two lines. A hiss is loud from 5 to 10 kHz,
+    // where a guitar and a voice are weak. The frame cannot use the mic itself, so this page listens and tells it to turn.
+    let hissStream=null,hissTimer=null,hissBusy=false;
+    const hissSay=hiss=>document.querySelector("#sheetsFrame").contentWindow?.postMessage({mic:!MIC_SUPPORTED?"none":hissStream?"on":"off",hiss},"*");
+    function hissStop(){clearInterval(hissTimer);hissStream?.getTracks().forEach(track=>track.stop());hissStream=null;hissSay(false);}
+    async function hissStart(){
+      if(hissStream||hissBusy||!MIC_SUPPORTED||!readStorage("partHiss",true)){hissSay(false);return;}
+      hissBusy=true;
+      try{
+        const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+        audioContext??=new (window.AudioContext||window.webkitAudioContext)();await audioContext.resume();
+        const analyser=audioContext.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=0;audioContext.createMediaStreamSource(stream).connect(analyser);
+        const bins=new Float32Array(analyser.frequencyBinCount),hz=audioContext.sampleRate/analyser.fftSize;
+        const level=(from,to)=>{let sum=0,count=0;for(let bin=Math.round(from/hz);bin<Math.min(to/hz,bins.length);bin++){sum+=Math.max(bins[bin],-120);count++;}return sum/count;};
+        let floor=null,run=0,last=0;hissStream=stream;
+        hissTimer=setInterval(()=>{
+          // a hit: the high band jumps 15 dB over its usual level and is no more than 10 dB under the low band; 6 hits in a row (180 ms) turn, so a pick click does not
+          analyser.getFloatFrequencyData(bins);const high=level(5000,10000);floor??=high;const hit=high>floor+15&&high>level(150,3000)-10;
+          floor+=(high-floor)*(hit?.005:.05);run=hit?run+1:0;
+          if(run===6&&performance.now()-last>1500){last=performance.now();document.querySelector("#sheetsFrame").contentWindow?.postMessage("turn","*");}
+          hissSay(hit);
+        },30);
+      }catch{}
+      hissBusy=false;hissSay(false);
+    }
+    addEventListener("message",event=>{
+      const frame=document.querySelector("#sheetsFrame");if(event.source!==frame.contentWindow)return;
+      if(event.data==="close"){frame.hidden=true;hissStop();}
+      else if(event.data==="mic"){writeStorage("partHiss",!hissStream);hissStream?hissStop():hissStart();}
+      else if(event.data==="ready"){frame.classList.add("full");hissSay(false);} // an older parts file never says ready: it stays in the page, password box in reach
     });
     // JAMMER is the loop recorder, a page of its own next to this one
     document.querySelectorAll("#tabs .octaveChoice").forEach(button=>button.addEventListener("click",()=>{if(button.dataset.tab!=="jammer")showTab(button.dataset.tab);else if(!active)location.href="../JAMMER/";}));
