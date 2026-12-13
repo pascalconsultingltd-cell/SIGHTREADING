@@ -724,7 +724,7 @@
           if(run===6&&performance.now()-last>1500){last=performance.now();document.querySelector("#sheetsFrame").contentWindow?.postMessage("turn","*");}
           hissSay(hit);
         },30);
-      }catch{}
+      }catch(error){document.querySelector("#sheetsInfo").textContent="NO MIC FOR TSSS: "+(error.name||error);}
       hissBusy=false;hissSay(false);
     }
     addEventListener("message",event=>{
