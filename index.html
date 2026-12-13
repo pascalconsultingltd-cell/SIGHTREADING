@@ -99,13 +99,14 @@
 <body>
   <main>
     <header><h1>SIGHT-READING PRACTICE</h1></header>
-    <div class="octaveChoices" id="tabs" role="group" aria-label="Select tab" style="margin:0 0 10px;grid-template-columns:repeat(3,minmax(0,1fr))" hidden>
+    <div class="octaveChoices" id="tabs" role="group" aria-label="Select tab" style="margin:0 0 10px;grid-template-columns:repeat(4,minmax(0,1fr))" hidden>
       <button class="octaveChoice selected" type="button" data-tab="game" aria-pressed="true">GAME</button>
       <button class="octaveChoice" type="button" data-tab="scales" aria-pressed="false">SCALES</button>
       <button class="octaveChoice" type="button" data-tab="keys" aria-pressed="false">KEYS</button>
       <button class="octaveChoice" type="button" data-tab="tips" aria-pressed="false">TIPS</button>
       <button class="octaveChoice" type="button" data-tab="videos" aria-pressed="false">VIDEOS</button>
       <button class="octaveChoice" type="button" data-tab="tune" aria-pressed="false">TUNER</button>
+      <button class="octaveChoice" type="button" data-tab="jammer" aria-pressed="false">JAMMER</button>
     </div>
     <div id="gameTab">
     <section class="stats" aria-label="Game score and time">
@@ -652,7 +653,8 @@
     document.querySelector("#flatToggle").addEventListener("click",()=>toggleAccidental("flat"));
     document.querySelector("#bassToggle").addEventListener("click",toggleBassClef);
     document.querySelectorAll("#octaveChoices .octaveChoice").forEach(button=>button.addEventListener("click",()=>selectRange(button.dataset.range)));
-    document.querySelectorAll("#tabs .octaveChoice").forEach(button=>button.addEventListener("click",()=>showTab(button.dataset.tab)));
+    document.querySelectorAll("#tabs .octaveChoice").forEach(button=>// JAMMER is the loop recorder, a page of its own next to this one
+    button.addEventListener("click",()=>{if(button.dataset.tab!=="jammer")showTab(button.dataset.tab);else if(!active)location.href="../JAMMER/";}));
     // The public sees the game only; opening the page once with ?me shows the other tabs on that device, ?public hides them again.
     if(["?me","?public"].includes(location.search))writeStorage("noteTrainerPrivate",location.search==="?me");
     document.querySelector("#tabs").hidden=!readStorage("noteTrainerPrivate",false);
