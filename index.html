@@ -106,6 +106,7 @@
       <button class="octaveChoice" type="button" data-tab="tips" aria-pressed="false">TIPS</button>
       <button class="octaveChoice" type="button" data-tab="videos" aria-pressed="false">VIDEOS</button>
       <button class="octaveChoice" type="button" data-tab="tune" aria-pressed="false">TUNER</button>
+      <button class="octaveChoice" type="button" data-tab="sheets" aria-pressed="false">TABS</button>
       <button class="octaveChoice" type="button" data-tab="jammer" aria-pressed="false">JAMMER</button>
     </div>
     <div id="gameTab">
@@ -208,6 +209,10 @@
       <section class="card"><div class="tuneNote" id="tuneNote">–</div><div class="tuneMeter"><div class="tuneNeedle" id="tuneNeedle"></div></div><div class="feedback" id="tuneInfo">Start the tuner and play one string.</div></section>
       <button class="start" id="tuneStart" type="button">START TUNER</button>
       <footer id="tuneFooter"></footer>
+    </div>
+    <div id="sheetsTab" hidden>
+      <section class="settings"><div class="settingLine"><span class="settingTitle" id="sheetsInfo">GUITAR TABS</span><label class="soundToggle" style="text-align:center">LOAD FILE<input id="sheetsFile" type="file" accept="text/html" hidden></label></div></section>
+      <iframe id="sheetsFrame" sandbox="allow-scripts" title="Guitar tabs" style="width:100%;height:calc(100dvh - 200px);border:0;border-radius:18px;background:#fff" hidden></iframe>
     </div>
   </main>
   <script>
@@ -583,7 +588,8 @@
     function showTab(tab){
       if(active)return;
       if(tab!=="tune")stopTuner();
-      ["game","scales","keys","tips","videos","tune"].forEach(name=>document.querySelector(`#${name}Tab`).hidden=tab!==name);
+      if(tab==="sheets")showSheets();
+      ["game","scales","keys","tips","videos","tune","sheets"].forEach(name=>document.querySelector(`#${name}Tab`).hidden=tab!==name);
       markChoice("#tabs","tab",tab);
     }
     function showScale(file){document.querySelector("#scaleChart").src=`fingerings/${file}.svg`;markChoice("#scaleChoices","file",file);}
@@ -653,8 +659,25 @@
     document.querySelector("#flatToggle").addEventListener("click",()=>toggleAccidental("flat"));
     document.querySelector("#bassToggle").addEventListener("click",toggleBassClef);
     document.querySelectorAll("#octaveChoices .octaveChoice").forEach(button=>button.addEventListener("click",()=>selectRange(button.dataset.range)));
-    document.querySelectorAll("#tabs .octaveChoice").forEach(button=>// JAMMER is the loop recorder, a page of its own next to this one
-    button.addEventListener("click",()=>{if(button.dataset.tab!=="jammer")showTab(button.dataset.tab);else if(!active)location.href="../JAMMER/";}));
+    // Tabs tab: the tab sheets are a file of the user's own (guitar_part/tabs_phone.html). It is picked once, kept in this browser
+    // on this device and shown in a frame; it is never uploaded.
+    const sheetsDb=new Promise((resolve,reject)=>{const open=indexedDB.open("guitarTabs",1);open.onupgradeneeded=()=>open.result.createObjectStore("file");open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error);});
+    async function sheetsStore(mode,run){const request=run((await sheetsDb).transaction("file",mode).objectStore("file"));return new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
+    let sheetsUrl=null;
+    async function showSheets(){
+      if(sheetsUrl)return;
+      const file=await sheetsStore("readonly",store=>store.get("tabs")).catch(()=>null),frame=document.querySelector("#sheetsFrame");
+      document.querySelector("#sheetsInfo").textContent=file?"GUITAR TABS":"NO FILE YET: LOAD tabs_phone.html";
+      if(!file)return;
+      sheetsUrl=URL.createObjectURL(file);frame.src=sheetsUrl;frame.hidden=false;
+    }
+    document.querySelector("#sheetsFile").addEventListener("change",async event=>{
+      const file=event.target.files[0];if(!file)return;
+      const copy=new Blob([await file.arrayBuffer()],{type:"text/html"});await sheetsStore("readwrite",store=>store.put(copy,"tabs"));
+      if(sheetsUrl)URL.revokeObjectURL(sheetsUrl);sheetsUrl=null;showSheets();
+    });
+    // JAMMER is the loop recorder, a page of its own next to this one
+    document.querySelectorAll("#tabs .octaveChoice").forEach(button=>button.addEventListener("click",()=>{if(button.dataset.tab!=="jammer")showTab(button.dataset.tab);else if(!active)location.href="../JAMMER/";}));
     // The public sees the game only; opening the page once with ?me shows the other tabs on that device, ?public hides them again.
     if(["?me","?public"].includes(location.search))writeStorage("noteTrainerPrivate",location.search==="?me");
     document.querySelector("#tabs").hidden=!readStorage("noteTrainerPrivate",false);
