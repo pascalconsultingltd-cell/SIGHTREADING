@@ -702,7 +702,7 @@
       const copy=new Blob([await file.arrayBuffer()],{type:"text/html"});await sheetsStore("readwrite",store=>store.put(copy,"tabs"));await sheetsStore("readwrite",store=>store.delete("stamp"));
       if(sheetsUrl)URL.revokeObjectURL(sheetsUrl);sheetsUrl=null;document.querySelector("#sheetsFrame").classList.remove("full");showSheets();
     });
-    // The part fills the screen and is read hands-free: a hissed "tsss" turns to the next two lines. A hiss is loud from 5 to 10 kHz,
+    // The part fills the screen and is read hands-free: a hissed "tsss" turns to the next two lines, "tsss tsss" to the two before. A hiss is loud from 5 to 10 kHz,
     // where a guitar and a voice are weak. The frame cannot use the mic itself, so this page listens and tells it to turn.
     let hissStream=null,hissTimer=null,hissBusy=false;
     const hissSay=hiss=>document.querySelector("#sheetsFrame").contentWindow?.postMessage({mic:!MIC_SUPPORTED?"none":hissStream?"on":"off",hiss},"*");
@@ -716,12 +716,16 @@
         const analyser=audioContext.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=0;audioContext.createMediaStreamSource(stream).connect(analyser);
         const bins=new Float32Array(analyser.frequencyBinCount),hz=audioContext.sampleRate/analyser.fftSize;
         const level=(from,to)=>{let sum=0,count=0;for(let bin=Math.round(from/hz);bin<Math.min(to/hz,bins.length);bin++){sum+=Math.max(bins[bin],-120);count++;}return sum/count;};
-        let floor=null,run=0,last=0;hissStream=stream;
+        let floor=null,run=0,last=0,quiet=0,armed=false;hissStream=stream;
         hissTimer=setInterval(()=>{
           // a hit: the high band jumps 15 dB over its usual level and is no more than 10 dB under the low band; 6 hits in a row (180 ms) turn, so a pick click does not
           analyser.getFloatFrequencyData(bins);const high=level(5000,10000);floor??=high;const hit=high>floor+15&&high>level(150,3000)-10;
-          floor+=(high-floor)*(hit?.005:.05);run=hit?run+1:0;
-          if(run===6&&performance.now()-last>1500){last=performance.now();document.querySelector("#sheetsFrame").contentWindow?.postMessage("turn","*");}
+          floor+=(high-floor)*(hit?.005:.05);run=hit?run+1:0;if(!hit)quiet++;
+          // a second hiss within 1.5 s, after a clear gap (90 ms), means the other way: the frame undoes the turn and goes one back
+          if(run===6){
+            const now=performance.now(),say=now-last>1500?"turn":armed&&quiet>2?"back":null;
+            if(say){last=now;quiet=0;armed=say==="turn";document.querySelector("#sheetsFrame").contentWindow?.postMessage(say,"*");}
+          }
           hissSay(hit);
         },30);
       }catch(error){document.querySelector("#sheetsInfo").textContent="NO MIC FOR TSSS: "+(error.name||error);}
