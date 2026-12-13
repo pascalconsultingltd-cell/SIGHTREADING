@@ -211,8 +211,8 @@
       <footer id="tuneFooter"></footer>
     </div>
     <div id="sheetsTab" hidden>
-      <section class="settings"><div class="settingLine"><span class="settingTitle" id="sheetsInfo">GUITAR TABS</span><label class="soundToggle" style="text-align:center">LOAD FILE<input id="sheetsFile" type="file" accept="text/html" hidden></label></div></section>
-      <iframe id="sheetsFrame" sandbox="allow-scripts" title="Guitar tabs" style="width:100%;height:calc(100dvh - 200px);border:0;border-radius:18px;background:#fff" hidden></iframe>
+      <section class="settings"><div class="settingLine"><span class="settingTitle" id="sheetsInfo">GUITAR TABS</span><label class="soundToggle" style="text-align:center">LOAD FILE<input id="sheetsFile" type="file" accept="text/html" hidden></label></div><div class="settingLine" style="margin-top:10px"><input class="tuneInput" id="sheetsPass" type="password" autocomplete="off" placeholder="Password" aria-label="Tabs password" style="flex:1;min-width:0;width:auto;text-align:left"><button class="soundToggle" id="sheetsUnlock" type="button">DOWNLOAD</button></div></section>
+      <iframe id="sheetsFrame" sandbox="allow-scripts" title="Guitar tabs" style="width:100%;height:calc(100dvh - 250px);border:0;border-radius:18px;background:#fff" hidden></iframe>
     </div>
   </main>
   <script>
@@ -667,13 +667,37 @@
     async function showSheets(){
       if(sheetsUrl)return;
       const file=await sheetsStore("readonly",store=>store.get("tabs")).catch(()=>null),frame=document.querySelector("#sheetsFrame");
-      document.querySelector("#sheetsInfo").textContent=file?"GUITAR TABS":"NO FILE YET: LOAD tabs_phone.html";
+      document.querySelector("#sheetsInfo").textContent=file?"GUITAR TABS":"NO TABS HERE YET";
       if(!file)return;
       sheetsUrl=URL.createObjectURL(file);frame.src=sheetsUrl;frame.hidden=false;
+      // say so when the copy online is newer than the one downloaded here
+      const stamp=await sheetsStore("readonly",store=>store.get("stamp")).catch(()=>null);
+      if(stamp)fetch("tabs.enc",{method:"HEAD",cache:"no-cache"}).then(response=>{if(response.ok&&sheetsStamp(response)!==stamp)document.querySelector("#sheetsInfo").textContent="NEW TABS ONLINE: PASSWORD, THEN DOWNLOAD";}).catch(()=>{});
     }
+    // Online copy: tabs.enc is the same file, gzipped then locked with the household password (made by guitar_part/encrypt.js:
+    // PBKDF2-SHA256 600000 rounds, AES-256-GCM; layout "GT1", salt 16, iv 12, data). The password opens the download once and is not kept.
+    const sheetsStamp=response=>response.headers.get("etag")||response.headers.get("last-modified")||"";
+    async function unlockSheets(){
+      const info=document.querySelector("#sheetsInfo"),input=document.querySelector("#sheetsPass");
+      if(!input.value)return;
+      info.textContent="DOWNLOADING…";
+      let response;
+      try{response=await fetch("tabs.enc",{cache:"no-cache"});if(!response.ok)throw 0;}catch{info.textContent="NO TABS ONLINE, OR NO CONNECTION";return;}
+      try{
+        const data=new Uint8Array(await response.arrayBuffer());
+        const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(input.value),"PBKDF2",false,["deriveKey"]);
+        const key=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:data.slice(3,19),iterations:600000},base,{name:"AES-GCM",length:256},false,["decrypt"]);
+        const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:data.slice(19,31)},key,data.slice(31));
+        const html=await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+        const copy=new Blob([html],{type:"text/html"});
+        await sheetsStore("readwrite",store=>store.put(copy,"tabs"));await sheetsStore("readwrite",store=>store.put(sheetsStamp(response),"stamp"));
+      }catch{info.textContent="WRONG PASSWORD";return;}
+      input.value="";if(sheetsUrl)URL.revokeObjectURL(sheetsUrl);sheetsUrl=null;showSheets();
+    }
+    document.querySelector("#sheetsUnlock").addEventListener("click",unlockSheets);
     document.querySelector("#sheetsFile").addEventListener("change",async event=>{
       const file=event.target.files[0];if(!file)return;
-      const copy=new Blob([await file.arrayBuffer()],{type:"text/html"});await sheetsStore("readwrite",store=>store.put(copy,"tabs"));
+      const copy=new Blob([await file.arrayBuffer()],{type:"text/html"});await sheetsStore("readwrite",store=>store.put(copy,"tabs"));await sheetsStore("readwrite",store=>store.delete("stamp"));
       if(sheetsUrl)URL.revokeObjectURL(sheetsUrl);sheetsUrl=null;showSheets();
     });
     // JAMMER is the loop recorder, a page of its own next to this one
