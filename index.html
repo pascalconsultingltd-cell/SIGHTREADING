@@ -735,7 +735,8 @@
       const frame=document.querySelector("#sheetsFrame");if(event.source!==frame.contentWindow)return;
       if(event.data==="close"){frame.hidden=true;hissStop();}
       else if(event.data==="mic"){writeStorage("partHiss",!hissStream);hissStream?hissStop():hissStart();}
-      else if(event.data==="ready"){frame.classList.add("full");hissSay(false);} // an older parts file never says ready: it stays in the page, password box in reach
+      else if(event.data?.show!==undefined)writeStorage("partShow",event.data.show);
+      else if(event.data==="ready"){frame.classList.add("full");frame.contentWindow.postMessage({show:readStorage("partShow",2)},"*");hissSay(false);} // an older parts file never says ready: it stays in the page, password box in reach
     });
     // JAMMER is the loop recorder, a page of its own next to this one
     document.querySelectorAll("#tabs .octaveChoice").forEach(button=>button.addEventListener("click",()=>{if(button.dataset.tab!=="jammer")showTab(button.dataset.tab);else if(!active)location.href="../JAMMER/";}));
