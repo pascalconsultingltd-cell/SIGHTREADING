@@ -88,6 +88,9 @@
     .tuneMeter::after{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:2px;background:#173b32;transform:translateX(-50%)}
     .tuneNeedle{position:absolute;left:50%;top:-6px;width:6px;height:26px;border-radius:3px;background:#c43d35;transform:translateX(-50%);transition:left .1s}
     .tuneNeedle.good{background:#315d2e}
+    .tuneNeedle.stale{opacity:.25}
+    .tuneRef{display:flex;align-items:center;gap:4px}
+    .tuneRef .octaveChoice{padding:4px 12px;font-size:14px}
     .videos a{display:block;padding:9px 0;border-top:1px solid #eef1ea;color:#173b32;font-size:14px;font-weight:650;text-decoration:none}
     .tips table{width:100%;margin-top:8px;border-collapse:collapse;font-size:14px;text-align:left}
     .tips td,.tips th{padding:4px 0;border-top:1px solid #eef1ea}
@@ -206,7 +209,7 @@
     </div>
     <div id="videosTab" class="videos" hidden></div>
     <div id="tuneTab" hidden>
-      <section class="settings"><div class="settingLine"><span class="settingTitle">REFERENCE A (Hz)</span><input class="tuneInput" id="tuneA" type="number" inputmode="decimal" min="400" max="480" step="0.1" aria-label="Reference A in Hz"></div><div class="settingTitle" style="margin-top:12px">TAP A STRING TO HEAR IT</div><div class="tuneStrings" id="tuneStrings"></div></section>
+      <section class="settings"><div class="settingLine"><span class="settingTitle">REFERENCE A (Hz)</span><span class="tuneRef" id="tuneRef"><button class="octaveChoice" type="button" data-a="432" aria-pressed="false">432</button><button class="octaveChoice" type="button" data-a="440" aria-pressed="false">440</button><input class="tuneInput" id="tuneA" type="number" inputmode="decimal" min="400" max="480" step="0.1" aria-label="Reference A in Hz"></span></div><div class="settingTitle" style="margin-top:12px">TAP A STRING TO HEAR IT</div><div class="tuneStrings" id="tuneStrings"></div></section>
       <section class="card"><div class="tuneNote" id="tuneNote">–</div><div class="tuneMeter"><div class="tuneNeedle" id="tuneNeedle"></div></div><div class="feedback" id="tuneInfo">Start the tuner and play one string.</div></section>
       <button class="start" id="tuneStart" type="button">START TUNER</button>
       <footer id="tuneFooter"></footer>
@@ -521,11 +524,11 @@
       document.querySelector("#micStatus").hidden=true;
     }
     // Fundamental frequency of the buffer in Hz (YIN method), or null for silence and noise.
-    function detectPitch(buffer,sampleRate){
+    function detectPitch(buffer,sampleRate,floor=MIC_FLOOR){
       const size=buffer.length>>1,minLag=Math.max(2,Math.floor(sampleRate/1500)),maxLag=Math.min(size-1,Math.ceil(sampleRate/60));
       let energy=0;
       for(let i=0;i<buffer.length;i++)energy+=buffer[i]*buffer[i];
-      if(Math.sqrt(energy/buffer.length)<MIC_FLOOR)return null;
+      if(Math.sqrt(energy/buffer.length)<floor)return null;
       const difference=new Float32Array(maxLag+1);
       let running=0,best=-1;
       for(let lag=1;lag<=maxLag;lag++){
@@ -600,9 +603,10 @@
       TUNE_STRINGS.forEach(string=>string.hz=a*2**((string.midi-69)/12));
       document.querySelector("#tuneStrings").innerHTML=TUNE_STRINGS.map((string,i)=>`<button class="octaveChoice" type="button" data-string="${i}" aria-pressed="false">${string.name}<span class="keyLetter">${string.letter}</span><span class="keyLetter">${string.hz.toFixed(1)}</span></button>`).join("");
       const cents=Math.round(1200*Math.log2(a/440));
+      markChoice("#tuneRef","a",String(a));
       document.querySelector("#tuneFooter").textContent=cents?`A = ${a} Hz is ${Math.abs(cents)} cents ${cents<0?"below":"above"} standard A = 440 Hz`:"A = 440 Hz is standard tuning";
     }
-    let tuneStream=null,tuneAnalyser=null,tuneTimer=null,tuneHeard=[];
+    let tuneStream=null,tuneAnalyser=null,tuneTimer=null,tuneHeard=[],tuneQuiet=0;
     function playReference(hz){
       audioContext??=new (window.AudioContext||window.webkitAudioContext)();
       audioContext.resume().then(()=>{
@@ -615,10 +619,14 @@
     async function toggleTuner(){
       if(tuneStream){stopTuner();return;}
       try{
-        const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+        // Same raw microphone as JAMMER: the one it last used, when it is still there.
+        const audio={echoCancellation:false,noiseSuppression:false,autoGainControl:false};let stream,id;
+        try{id=JSON.parse(localStorage.jammer).mic;}catch{}
+        try{stream=await navigator.mediaDevices.getUserMedia({audio:id?{...audio,deviceId:{exact:id}}:audio});}catch(error){if(!id)throw error;stream=await navigator.mediaDevices.getUserMedia({audio});}
         audioContext??=new (window.AudioContext||window.webkitAudioContext)();await audioContext.resume();
-        tuneStream=stream;tuneAnalyser=audioContext.createAnalyser();tuneAnalyser.fftSize=4096;audioContext.createMediaStreamSource(stream).connect(tuneAnalyser);
-        const buffer=new Float32Array(tuneAnalyser.fftSize);tuneHeard=[];
+        // 8192 samples hold seven periods of the low E, so its reading is steady.
+        tuneStream=stream;tuneAnalyser=audioContext.createAnalyser();tuneAnalyser.fftSize=8192;audioContext.createMediaStreamSource(stream).connect(tuneAnalyser);
+        const buffer=new Float32Array(tuneAnalyser.fftSize);tuneHeard=[];tuneQuiet=0;
         tuneTimer=setInterval(()=>listenTuner(buffer),MIC_FRAME_MS);
         document.querySelector("#tuneStart").textContent="STOP TUNER";document.querySelector("#tuneInfo").textContent="Play one string.";
       }catch{document.querySelector("#tuneInfo").textContent="The microphone could not be used.";}
@@ -629,19 +637,22 @@
     }
     function listenTuner(buffer){
       tuneAnalyser.getFloatTimeDomainData(buffer);
-      const hz=detectPitch(buffer,audioContext.sampleRate);
-      if(!hz){tuneHeard=[];return;}
+      // A low floor follows the string as it fades; one missed reading is skipped, after a second of silence the needle dims.
+      const hz=detectPitch(buffer,audioContext.sampleRate,.003),needle=document.querySelector("#tuneNeedle");
+      if(!hz){if(++tuneQuiet===4)tuneHeard=[];if(tuneQuiet===20)needle.classList.add("stale");return;}
+      tuneQuiet=0;needle.classList.remove("stale");
       // Median of the last five readings steadies the needle.
       tuneHeard=[...tuneHeard.slice(-4),hz];
       const heard=[...tuneHeard].sort((a,b)=>a-b)[tuneHeard.length>>1],distance=string=>Math.abs(Math.log(heard/string.hz));
       const string=TUNE_STRINGS.reduce((best,next)=>distance(next)<distance(best)?next:best),cents=1200*Math.log2(heard/string.hz),good=Math.abs(cents)<=5;
       markChoice("#tuneStrings","string",String(TUNE_STRINGS.indexOf(string)));
       document.querySelector("#tuneNote").textContent=`${string.name} (${string.letter})`;
-      const needle=document.querySelector("#tuneNeedle");needle.style.left=`${50+Math.max(-50,Math.min(50,cents))}%`;needle.classList.toggle("good",good);
+      needle.style.left=`${50+Math.max(-50,Math.min(50,cents))}%`;needle.classList.toggle("good",good);
       document.querySelector("#tuneInfo").textContent=`${good?"In tune":cents<0?"Too low: tighten":"Too high: loosen"} · ${Math.round(cents)>0?"+":""}${Math.round(cents)} cents · ${heard.toFixed(1)} / ${string.hz.toFixed(1)} Hz`;
     }
     const tuneInput=document.querySelector("#tuneA");tuneInput.value=readStorage("tuneReference",432);setTuneA(Number(tuneInput.value));
     tuneInput.addEventListener("input",()=>{const a=Number(tuneInput.value);if(a>=400&&a<=480){setTuneA(a);writeStorage("tuneReference",a);}});
+    document.querySelector("#tuneRef").addEventListener("click",event=>{const a=Number(event.target.dataset.a);if(a){tuneInput.value=a;setTuneA(a);writeStorage("tuneReference",a);}});
     document.querySelector("#tuneStrings").addEventListener("click",event=>{const button=event.target.closest("[data-string]");if(button)playReference(TUNE_STRINGS[button.dataset.string].hz);});
     document.querySelector("#tuneStart").addEventListener("click",toggleTuner);
     function handleKeyboardAnswer(event){
