@@ -606,7 +606,7 @@
       markChoice("#tuneRef","a",String(a));
       document.querySelector("#tuneFooter").textContent=cents?`A = ${a} Hz is ${Math.abs(cents)} cents ${cents<0?"below":"above"} standard A = 440 Hz`:"A = 440 Hz is standard tuning";
     }
-    let tuneStream=null,tuneAnalyser=null,tuneTimer=null,tuneHeard=[],tuneQuiet=0;
+    let tuneStream=null,tuneAnalyser=null,tuneTimer=null,tuneHeard=[],tuneQuiet=0,tuneWait=0;
     function playReference(hz){
       audioContext??=new (window.AudioContext||window.webkitAudioContext)();
       audioContext.resume().then(()=>{
@@ -626,7 +626,7 @@
         audioContext??=new (window.AudioContext||window.webkitAudioContext)();await audioContext.resume();
         // 8192 samples hold seven periods of the low E, so its reading is steady.
         tuneStream=stream;tuneAnalyser=audioContext.createAnalyser();tuneAnalyser.fftSize=8192;audioContext.createMediaStreamSource(stream).connect(tuneAnalyser);
-        const buffer=new Float32Array(tuneAnalyser.fftSize);tuneHeard=[];tuneQuiet=0;
+        const buffer=new Float32Array(tuneAnalyser.fftSize);tuneHeard=[];tuneQuiet=0;tuneWait=4;
         tuneTimer=setInterval(()=>listenTuner(buffer),MIC_FRAME_MS);
         document.querySelector("#tuneStart").textContent="STOP TUNER";document.querySelector("#tuneInfo").textContent="Play one string.";
       }catch{document.querySelector("#tuneInfo").textContent="The microphone could not be used.";}
@@ -639,8 +639,12 @@
       tuneAnalyser.getFloatTimeDomainData(buffer);
       // A low floor follows the string as it fades; one missed reading is skipped, after a second of silence the needle dims.
       const hz=detectPitch(buffer,audioContext.sampleRate,.003),needle=document.querySelector("#tuneNeedle");
-      if(!hz){if(++tuneQuiet===4)tuneHeard=[];if(tuneQuiet===20)needle.classList.add("stale");return;}
-      tuneQuiet=0;needle.classList.remove("stale");
+      if(!hz){if(++tuneQuiet===4){tuneHeard=[];tuneWait=4;}if(tuneQuiet===20)needle.classList.add("stale");return;}
+      // A fresh pluck is noisy and sharp, and the window still holds the sound from before: the first 200 ms of a note are not shown.
+      // A note starts after silence, or when a reading lands over a quarter tone from the last one.
+      if(tuneHeard.length&&Math.abs(Math.log2(hz/tuneHeard.at(-1)))>1/24){tuneHeard=[];tuneWait=4;}
+      tuneQuiet=0;if(tuneWait){tuneWait--;if(tuneWait<3)tuneHeard=[hz];return;}
+      needle.classList.remove("stale");
       // Median of the last five readings steadies the needle.
       tuneHeard=[...tuneHeard.slice(-4),hz];
       const heard=[...tuneHeard].sort((a,b)=>a-b)[tuneHeard.length>>1],distance=string=>Math.abs(Math.log(heard/string.hz));
